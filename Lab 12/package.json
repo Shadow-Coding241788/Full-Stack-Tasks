@@ -1,0 +1,35 @@
+{
+  "name": "shopease-lab-12",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "npm run build:api && concurrently -k \"node backend/dist/main.js\" \"vite\"",
+    "build:api": "tsc -p backend",
+    "build": "npm run build:api && vite build",
+    "start": "node backend/dist/main.js",
+    "preview": "npm start",
+    "test": "npm run build:api && node --test"
+  },
+  "dependencies": {
+    "@nestjs/common": "^11.0.0",
+    "@nestjs/core": "^11.0.0",
+    "@nestjs/platform-express": "^11.0.0",
+    "axios": "^1.22.0",
+    "bcryptjs": "^3.0.2",
+    "bootstrap": "5.3.3",
+    "class-transformer": "^0.5.1",
+    "class-validator": "^0.14.2",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "react-router-dom": "^7.9.6",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.1",
+    "@types/node": "^22.15.0",
+    "concurrently": "^9.2.1",
+    "typescript": "^5.8.3",
+    "vite": "^7.2.2"
+  }
+}
