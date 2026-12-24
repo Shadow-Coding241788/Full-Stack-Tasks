@@ -1,0 +1,11 @@
+# Docker Compose automatically includes this file for local builds.
+# Deployments explicitly use only compose.yaml to pull the tested images.
+services:
+  api:
+    build:
+      context: .
+      target: api
+  web:
+    build:
+      context: .
+      target: web

@@ -1,0 +1,143 @@
+name: ShopEase Task 13
+
+on:
+  pull_request:
+    branches: [main]
+    paths: ['task 13/**', '.github/workflows/task-13.yml']
+  push:
+    branches: [main]
+    paths: ['task 13/**', '.github/workflows/task-13.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shopease-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    working-directory: 'task 13'
+    shell: bash
+
+jobs:
+  test:
+    name: Test the store and both containers
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COMPOSE_PROJECT_NAME: shopease-ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: 'task 13/package-lock.json'
+      - run: npm ci
+      - run: npm test
+      - name: Build and start both images
+        run: |
+          docker compose config --quiet
+          docker compose build
+          docker compose up --no-build --pull never --wait --wait-timeout 100
+      - name: Verify the storefront and SQLite persistence
+        run: |
+          export TEST_CART_ID="$(node -p 'crypto.randomUUID()')"
+          node scripts/smoke.mjs seed
+          docker compose up --no-build --pull never --force-recreate --wait --wait-timeout 100
+          node scripts/smoke.mjs verify
+      - name: Show container logs on failure
+        if: failure()
+        run: docker compose logs --no-color --tail=100
+      - name: Remove the temporary test stack
+        if: always()
+        run: docker compose down --volumes
+      - name: Save the exact images that passed
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: docker save -o "$RUNNER_TEMP/shopease.tar" shopease-api:dev shopease-web:dev
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          name: tested-images
+          path: ${{ runner.temp }}/shopease.tar
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    name: Publish tested images to GHCR
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      packages: write
+    defaults:
+      run:
+        working-directory: .
+    outputs:
+      api: ${{ steps.push.outputs.api }}
+      web: ${{ steps.push.outputs.web }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: tested-images
+      - name: Load images and authenticate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          docker load -i shopease.tar
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Tag by commit and record immutable digests
+        id: push
+        run: |
+          for service in api web; do
+            repo="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/shopease-$service"
+            tag="$repo:$GITHUB_SHA"
+            docker tag "shopease-$service:dev" "$tag"
+            docker push "$tag"
+            ref=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$tag" | grep -F "$repo@sha256:" | head -n 1)
+            test -n "$ref"
+            echo "$service=$ref" >> "$GITHUB_OUTPUT"
+            echo "- $tag → $ref" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+  staging:
+    name: Deploy to a fresh test host
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+    env:
+      API_IMAGE: ${{ needs.publish.outputs.api }}
+      WEB_IMAGE: ${{ needs.publish.outputs.web }}
+      COMPOSE_PROJECT_NAME: shopease-staging
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Pull and start the published release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker compose -f compose.yaml pull
+          docker compose -f compose.yaml up --no-build --pull never --wait --wait-timeout 100
+      - name: Check the deployed store through Nginx
+        run: |
+          node scripts/smoke.mjs
+          docker compose -f compose.yaml ps
+          echo "Temporary deployment verified on port 8080. The runner will now clean up." >> "$GITHUB_STEP_SUMMARY"
+      - if: failure()
+        run: docker compose -f compose.yaml logs --tail=100
+      - if: always()
+        run: docker compose -f compose.yaml down --volumes
