@@ -42,7 +42,8 @@ jobs:
       - name: Build and start both images
         run: |
           docker compose config --quiet
-          docker compose build
+          # The lab runs on one Linux architecture. Publish a single image manifest per service.
+          docker compose build --provenance=false
           docker compose up --no-build --pull never --wait --wait-timeout 100
       - name: Verify the storefront and SQLite persistence
         run: |
@@ -74,6 +75,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
+      contents: read
       packages: write
     defaults:
       run:
@@ -98,9 +100,10 @@ jobs:
             repo="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/shopease-$service"
             tag="$repo:$GITHUB_SHA"
             docker tag "shopease-$service:dev" "$tag"
-            docker push "$tag"
-            ref=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$tag" | grep -F "$repo@sha256:" | head -n 1)
-            test -n "$ref"
+            docker push "$tag" | tee "$RUNNER_TEMP/$service.push"
+            digest=$(awk '/digest: sha256:/{print $3}' "$RUNNER_TEMP/$service.push" | tail -n 1)
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            ref="$repo@$digest"
             echo "$service=$ref" >> "$GITHUB_OUTPUT"
             echo "- $tag → $ref" >> "$GITHUB_STEP_SUMMARY"
           done

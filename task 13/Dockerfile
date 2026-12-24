@@ -15,6 +15,7 @@ COPY frontend/src ./frontend/src
 RUN ./node_modules/.bin/vite build
 
 FROM node:24-bookworm-slim AS api
+LABEL org.opencontainers.image.source="https://github.com/Shadow-Coding241788/Full-Stack-Tasks"
 WORKDIR /app
 ENV NODE_ENV=production SHOP_HOST=0.0.0.0 PORT=3000 SHOP_DB=/data/shopease.sqlite
 RUN mkdir /data && chown node:node /data
@@ -27,6 +28,7 @@ HEALTHCHECK --interval=10s --timeout=4s --start-period=10s --retries=5 \
 CMD ["node", "backend/dist/main.js"]
 
 FROM nginxinc/nginx-unprivileged:stable-alpine AS web
+LABEL org.opencontainers.image.source="https://github.com/Shadow-Coding241788/Full-Stack-Tasks"
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build-web /app/frontend/dist/ /usr/share/nginx/html/
 EXPOSE 8080
